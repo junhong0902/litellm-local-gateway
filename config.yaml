@@ -1,0 +1,75 @@
+# config.yaml — LiteLLM proxy, local deployment.
+# Faithful copy of the deployed gateway routing (litellm v1.90.2), adapted for local use.
+# Run via docker compose (see docker-compose.yml). Serves on http://localhost:4000.
+model_list:
+  # opus-sub: Claude Max subscription billing. Real credentials arrive per-request as a
+  # forwarded OAuth token (Authorization: Bearer sk-ant-oat...); the api_key below is only
+  # a placeholder LiteLLM requires. Reachable only when the caller forwards that OAuth
+  # header (see README "Path B"). On subscription exhaustion (429) the router falls back
+  # to gpt-terra, then the API-billed `opus` deployment — see router_settings.fallbacks.
+  - model_name: opus-sub
+    litellm_params:
+      model: anthropic/claude-opus-4-8
+      api_key: os.environ/ANTHROPIC_API_KEY   # placeholder; forwarded OAuth overrides per-request
+      num_retries: 0                          # exhaustion won't clear on retry; go straight to fallback
+    model_info:
+      id: opus-sub-claude-max                 # stable id -> x-litellm-model-id header
+      subscription_oauth: true
+  - model_name: fable-sub
+    litellm_params:
+      model: anthropic/claude-fable-5
+      api_key: os.environ/ANTHROPIC_API_KEY   # placeholder; forwarded OAuth overrides per-request
+      num_retries: 0
+    model_info:
+      id: fable-sub-claude-max
+      subscription_oauth: true
+  - model_name: fable
+    litellm_params:
+      model: anthropic/claude-fable-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+  - model_name: opus
+    litellm_params:
+      model: anthropic/claude-opus-4-8
+      api_key: os.environ/ANTHROPIC_API_KEY
+  - model_name: deepseek            # default execution tier
+    litellm_params:
+      model: anthropic/deepseek-v4-pro
+      api_base: https://api.deepseek.com/anthropic
+      api_key: os.environ/DEEPSEEK_API_KEY
+  - model_name: deepseek-flash      # simple / fast / cheap tasks
+    litellm_params:
+      model: anthropic/deepseek-v4-flash
+      api_base: https://api.deepseek.com/anthropic
+      api_key: os.environ/DEEPSEEK_API_KEY
+  - model_name: gpt-terra         # OpenAI exhaustion fallback for opus-sub; also first-class pinnable
+    litellm_params:
+      model: openai/gpt-5.6-terra
+      api_key: os.environ/OPENAI_API_KEY
+    model_info:
+      id: gpt-terra-openai
+  - model_name: gpt-sol           # OpenAI exhaustion fallback for fable-sub; also first-class pinnable
+    litellm_params:
+      model: openai/gpt-5.6-sol
+      api_key: os.environ/OPENAI_API_KEY
+    model_info:
+      id: gpt-sol-openai
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL   # LiteLLM's own Postgres (spend logs, virtual keys)
+  store_model_in_db: false                # config file is source of truth; don't sync model_list to DB
+  disable_admin_ui: true                  # admin dashboard off
+
+router_settings:
+  # Transparent subscription->API fallback, two-hop chain: when opus-sub 429s (Max quota
+  # exhausted), the router first tries the cheaper OpenAI gpt-terra fallback, and if that
+  # also fails, falls through to the API-billed `opus` Anthropic leg. Same for
+  # fable-sub -> gpt-sol -> fable. All targets stay in the same model group.
+  fallbacks: [{"opus-sub": ["gpt-terra", "opus"]}, {"fable-sub": ["gpt-sol", "fable"]}]
+
+litellm_settings:
+  # Forwards the caller's OAuth token to the opus-sub/fable-sub legs AND strips it from
+  # every other route (deepseek/openai routes use their own api_key and would break on a
+  # forwarded Anthropic OAuth token). Also gates the exhaustion->API fallback on the
+  # recorded 429 classification. Mounted at /app/subscription_fallback.py by compose.
+  callbacks: ["subscription_fallback.subscription_fallback_handler"]

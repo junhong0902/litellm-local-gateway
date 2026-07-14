@@ -1,0 +1,44 @@
+# docker-compose.yml — local LiteLLM gateway + its Postgres.
+# Faithful to the deployed stack (same image/version), adapted for laptop use:
+#   - Postgres data lives in a named docker volume (not a host path).
+#   - LiteLLM is published directly on localhost:4000 (no Caddy / TLS).
+#   - Single default network (no external gateway-edge).
+# Bring up:  docker compose up -d
+# Tear down: docker compose down       (add -v to also wipe the Postgres volume)
+services:
+  litellm:
+    image: ghcr.io/berriai/litellm-database:v1.90.2
+    container_name: litellm-local
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    env_file:
+      - .env
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./callbacks/subscription_fallback.py:/app/subscription_fallback.py:ro
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    mem_limit: 1536m
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: litellm-local-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: litellm
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: litellmdb
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U litellm -d litellmdb"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  pgdata:

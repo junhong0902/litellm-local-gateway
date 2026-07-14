@@ -1,0 +1,6 @@
+# Secrets — never commit
+.env
+
+# Python bytecode from the callback
+__pycache__/
+*.pyc
